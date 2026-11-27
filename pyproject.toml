@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tvl2020-python"
+version = "0.1.2"
+description = "Python port of the TVL/tv2018 time-varying loudness MATLAB implementation"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.23", "scipy>=1.9", "soundfile>=0.12", "tqdm (>=4.65)"]
+
+[project.optional-dependencies]
+fast = ["numba>=0.57"]
+
+[tool.setuptools.package-data]
+tvl2020 = ["data/*.npz"]

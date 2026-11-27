@@ -1,0 +1,16 @@
+Source provenance
+=================
+
+This Python port was derived from the MATLAB files supplied by the user in the
+Function Sandbox archive, principally:
+
+- auditory/TVL_2020/ISO_532-3/tv2018.m
+- auditory/TVL_2020/ISO_532-3/TVL 2018/tv2018/*.m
+
+The bundled transfer-function coefficients were extracted from ff_32000.mat,
+df_32000.mat, and ed_32000.mat. The sone/phon conversion table was extracted
+from Sone2PhonTV2018.m / Phon2SoneTV2018.m.
+
+The archive did not include an explicit licence file for these original MATLAB
+sources or coefficient tables. Check the relevant upstream rights/terms before
+redistributing this port or its bundled data outside your project.

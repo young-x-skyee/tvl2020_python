@@ -10,8 +10,8 @@ def main():
     parser.add_argument("audio", help="Input audio file")
     parser.add_argument("--calibration-db-spl", type=float, required=True,
                         help="SPL of a full-scale sinusoid (MATLAB dBMax)")
-    parser.add_argument("--filter", default="ff", choices=("ff", "df", "ed"),
-                        help="Sound-field transfer function (default: ff)")
+    parser.add_argument("--filter", default="ff", choices=("ff", "df", "ed", "ed-megtubephones"),
+                        help="Sound-field transfer function (default: ff; includes ed-megtubephones)")
     parser.add_argument("--output-prefix", default="tvl_result",
                         help="Prefix for result NPZ and CSV files")
     parser.add_argument("--batch-size", type=int, default=128)

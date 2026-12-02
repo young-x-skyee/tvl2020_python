@@ -28,7 +28,7 @@ import sys
 import numpy as np
 from scipy import fft, signal, ndimage
 from scipy.interpolate import PchipInterpolator
-from scipy.io import wavfile
+from scipy.io import loadmat, wavfile
 from scipy.special import i0
 
 try:  # Optional acceleration for the sequential attack/release recurrences.
@@ -507,22 +507,55 @@ def _resample_to_32k(
 
 
 def _load_filter(filter_type: Union[str, Path, np.ndarray]):
+    """Load one of the bundled 32 kHz transfer filters or explicit coefficients.
+
+    ``ed-megtubephones`` is a 4097-tap symmetric, linear-phase FIR supplied
+    separately as ``data/ed_MEGtubephones_32000.mat``. The original ff/df/ed
+    filters remain the 2049-tap filters stored in the NPZ file.
+    """
     if isinstance(filter_type, np.ndarray):
         coeffs = np.asarray(filter_type, dtype=np.float64).ravel()
     else:
         name = Path(str(filter_type)).name.lower()
         key = name.replace("_32000.mat", "").replace("_32000", "").replace(".mat", "")
+        key = key.replace("-", "_")
         if key in {"ff", "df", "ed"}:
             with np.load(_FILTERS_FILE) as data:
-                coeffs = data[key]
+                coeffs = np.asarray(data[key], dtype=np.float64).ravel()
+        elif key in {"ed_megtubephones", "ed_meg_tubephones"}:
+            mat_path = _DATA_DIR / "ed_MEGtubephones_32000.mat"
+            if not mat_path.is_file():
+                raise FileNotFoundError(
+                    f"The MEG tubephones filter was not found at {mat_path}. "
+                    "Place ed_MEGtubephones_32000.mat in tvl2020/data/."
+                )
+            mat_data = loadmat(mat_path)
+            if "vecCoefficients" not in mat_data:
+                raise ValueError(
+                    f"{mat_path.name} does not contain the expected "
+                    "'vecCoefficients' variable."
+                )
+            coeffs = np.asarray(
+                mat_data["vecCoefficients"], dtype=np.float64
+            ).squeeze()
         else:
             raise ValueError(
-                "filter_type must be 'ff', 'df', 'ed', a corresponding "
-                "'*_32000.mat' name, or a 1-D coefficient array."
+                "filter_type must be 'ff', 'df', 'ed', 'ed-megtubephones', "
+                "a corresponding filter filename, or a 1-D coefficient array."
             )
-    if coeffs.ndim != 1 or coeffs.size != 2049:
-        raise ValueError("The cochlear transfer filter must contain 2049 coefficients.")
-    return np.asarray(coeffs, dtype=np.float64)
+
+    coeffs = np.asarray(coeffs, dtype=np.float64)
+    if coeffs.ndim != 1 or coeffs.size not in (2049, 4097):
+        raise ValueError(
+            "The cochlear transfer filter must contain either 2049 or 4097 coefficients."
+        )
+    if not np.all(np.isfinite(coeffs)):
+        raise ValueError("The cochlear transfer filter contains non-finite coefficients.")
+    if coeffs.size == 4097 and not np.allclose(
+        coeffs, coeffs[::-1], rtol=1e-10, atol=1e-12
+    ):
+        raise ValueError("A 4097-tap filter must be symmetric (linear phase).")
+    return coeffs
 
 
 def _sound_field_to_cochlea(
@@ -532,10 +565,46 @@ def _sound_field_to_cochlea(
     progress: bool = False,
     chunk_size: int = 262_144,
 ):
-    """Causal FIR filtering equivalent to conv(...), then dropping its tail."""
+    """Apply the sound-field FIR and preserve the padded signal length.
+
+    The original 2049-tap filters are minimum-phase and are applied causally,
+    matching MATLAB's ``conv`` followed by removal of its final 2048 samples.
+    The additional 4097-tap MEG-tubephone filter is symmetric and linear-phase;
+    it is therefore applied with centred convolution to compensate its
+    2048-sample (64 ms) group delay while retaining the same output length.
+    """
+    padding = 2048
     padded = np.concatenate(
-        [np.zeros((2048, x.shape[1])), x, np.zeros((2048, x.shape[1]))], axis=0
+        [np.zeros((padding, x.shape[1])), x, np.zeros((padding, x.shape[1]))], axis=0
     )
+
+    if coeffs.size == 4097:
+        # Use overlap-add on bounded chunks to avoid allocating a full-recording
+        # convolution buffer. Include a 2048-sample halo on each side of each
+        # chunk, then retain only the requested centred-convolution samples.
+        out = np.empty_like(padded, dtype=np.float64)
+        starts = range(0, padded.shape[0], chunk_size)
+        n_chunks = (padded.shape[0] + chunk_size - 1) // chunk_size
+        for start in _progress_iter(
+            starts,
+            enabled=progress,
+            total=n_chunks,
+            description="Cochlear filtering (linear-phase)",
+            unit="chunk",
+        ):
+            stop = min(start + chunk_size, padded.shape[0])
+            source_start = max(0, start - padding)
+            source_stop = min(padded.shape[0], stop + padding)
+            source = padded[source_start:source_stop]
+            full_start = start + padding - source_start
+            full_stop = stop + padding - source_start
+            for channel in range(padded.shape[1]):
+                full = signal.oaconvolve(
+                    source[:, channel], coeffs, mode="full"
+                )
+                out[start:stop, channel] = full[full_start:full_stop]
+        return out
+
     if not progress:
         return signal.lfilter(coeffs, [1.0], padded, axis=0)
 
@@ -998,7 +1067,8 @@ def compute_loudness(
         peak amplitude 1. This is a calibration parameter, not a normalisation.
     filter_type:
         ``'ff'`` (free field), ``'df'`` (diffuse field), ``'ed'`` (ear drum),
-        or the corresponding MATLAB filename (e.g. ``'ff_32000.mat'``).
+        or ``'ed-megtubephones'`` (4097-tap linear-phase MEG tubephone filter).
+        The original MATLAB filenames (e.g. ``'ff_32000.mat'``) are also accepted.
     batch_size:
         Number of 1 ms frames processed together. Larger batches reduce
         overhead; 64-128 is a sensible starting range.
